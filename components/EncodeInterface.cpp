@@ -314,9 +314,13 @@ void EncodeInterface::Initialize(const C2String& name, const SupportedCapabiliti
                     .withConstValue(new C2StreamBufferTypeSetting::input(0u, C2BufferData::GRAPHIC))
                     .build());
 
+    // RGB input (an input surface fed by the GPU, as screenrecord's) is
+    // converted to the encoder's YUV format by the CPU: such buffers must be
+    // readable by it, or mapping them fails and the encoder stops.
     addParameter(DefineParam(mInputMemoryUsage, C2_PARAMKEY_INPUT_STREAM_USAGE)
                          .withConstValue(new C2StreamUsageTuning::input(
-                                 0u, static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER)))
+                                 0u, static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER |
+                                                           BufferUsage::CPU_READ_OFTEN)))
                          .build());
 
     addParameter(
