@@ -83,7 +83,7 @@ protected:
     // The input format kind; should be C2FormatVideo.
     std::shared_ptr<C2StreamBufferTypeSetting::input> mInputFormat;
     // The memory usage flag of input buffer: BufferUsage::VIDEO_ENCODER, and
-    // CPU_READ_OFTEN for the conversion of RGB input.
+    // C2MemoryUsage::CPU_READ for the conversion of RGB input.
     std::shared_ptr<C2StreamUsageTuning::input> mInputMemoryUsage;
     // The output format kind; should be C2FormatCompressed.
     std::shared_ptr<C2StreamBufferTypeSetting::output> mOutputFormat;

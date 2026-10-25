@@ -319,8 +319,8 @@ void EncodeInterface::Initialize(const C2String& name, const SupportedCapabiliti
     // readable by it, or mapping them fails and the encoder stops.
     addParameter(DefineParam(mInputMemoryUsage, C2_PARAMKEY_INPUT_STREAM_USAGE)
                          .withConstValue(new C2StreamUsageTuning::input(
-                                 0u, static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER |
-                                                           BufferUsage::CPU_READ_OFTEN)))
+                                 0u, static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER) |
+                                             C2MemoryUsage::CPU_READ))
                          .build());
 
     addParameter(
