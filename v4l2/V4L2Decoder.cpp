@@ -172,9 +172,12 @@ bool V4L2Decoder::start(const VideoCodec& codec, const size_t inputBufferSize,
         ALOGE("Failed to setup input format.");
         return false;
     }
+    // The initial output buffer only serves an end of stream before any input.
+    // Some drivers (Venus) cannot set up the output queue before they have
+    // parsed the stream headers: go on without it.
     if (!setupInitialOutput()) {
-        ALOGE("Unable to setup initial output");
-        return false;
+        ALOGW("Unable to setup initial output, continuing without it");
+        mInitialEosBuffer = nullptr;
     }
 
     if (!mDevice->startPolling(mTaskRunner,
