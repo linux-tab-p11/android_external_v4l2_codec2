@@ -904,9 +904,22 @@ void V4L2Decoder::onVideoFrameReady(
         outputBuffer = mOutputQueue->getFreeBuffer(v4l2BufferId);
         ALOG_ASSERT(v4l2BufferId == outputBuffer->bufferId());
     } else {
-        // If this happens, this is a bug in VideoFramePool. It should never
-        // provide more blocks than we have V4L2 buffers.
-        ALOGE("Got more different blocks than we have V4L2 buffers for.");
+        // A new set of blocks, e.g. after the output surface changed: hand
+        // the V4L2 buffer of a known block that is not at the device over to
+        // this one. A DMABUF V4L2 buffer can take another dma-buf at each QBUF.
+        for (auto it = mBlockIdToV4L2Id.begin(); it != mBlockIdToV4L2Id.end(); ++it) {
+            const size_t v4l2Id = it->second;
+            if (mFrameAtDevice.find(v4l2Id) != mFrameAtDevice.end()) continue;
+            outputBuffer = mOutputQueue->getFreeBuffer(v4l2Id);
+            if (!outputBuffer) continue;
+            ALOGV("Block %u takes the V4L2 buffer %zu of block %zu", blockId, v4l2Id, it->first);
+            mBlockIdToV4L2Id.erase(it);
+            mBlockIdToV4L2Id.emplace(blockId, v4l2Id);
+            break;
+        }
+        if (!outputBuffer) {
+            ALOGE("Got more different blocks than we have V4L2 buffers for.");
+        }
     }
 
     if (!outputBuffer) {

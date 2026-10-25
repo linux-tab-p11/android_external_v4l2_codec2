@@ -6,6 +6,7 @@
 #define ANDROID_V4L2_CODEC2_COMPONENTS_VIDEO_FRAME_POOL_H
 
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <queue>
@@ -73,6 +74,8 @@ private:
     size_t mMaxBufferCount;
     // Contains known buffer ids that are valid for the pool.
     std::set<uint32_t> mBuffers;
+    // The same ids, least recently fetched first.
+    std::deque<uint32_t> mBufferOrder;
 
     const ui::Size mSize;
     const HalPixelFormat mPixelFormat;

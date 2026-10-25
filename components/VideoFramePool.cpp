@@ -7,6 +7,8 @@
 
 #include <v4l2_codec2/components/VideoFramePool.h>
 
+#include <algorithm>
+
 #include <stdint.h>
 #include <memory>
 
@@ -172,7 +174,18 @@ bool VideoFramePool::shouldDropBuffer(uint32_t bufferId) {
         return false;
     }
 
-    return true;
+    // The block pool hands out buffers we do not know once the ones we know
+    // are gone, e.g. after the output surface changed: dropping them would
+    // starve the decoder. Forget the least recently fetched buffer instead
+    // and take this one.
+    static size_t sReplaced = 0;
+    if (sReplaced++ % 100 == 0) {
+        ALOGI("%s(): buffer %u replaces %u (%zu replaced so far)", __func__, bufferId,
+              mBufferOrder.front(), sReplaced);
+    }
+    mBuffers.erase(mBufferOrder.front());
+    mBufferOrder.pop_front();
+    return false;
 }
 
 bool VideoFramePool::getVideoFrame(GetVideoFrameCB cb) {
@@ -290,7 +303,10 @@ void VideoFramePool::getVideoFrameTask() {
         // Only pass the frame + id pair if both have successfully been obtained.
         // Otherwise exit the loop so a nullopt is passed to the client.
         frameWithBlockId = std::make_pair(std::move(frame), *bufferId);
-        mBuffers.insert(*bufferId);
+        if (!mBuffers.insert(*bufferId).second) {
+            mBufferOrder.erase(std::find(mBufferOrder.begin(), mBufferOrder.end(), *bufferId));
+        }
+        mBufferOrder.push_back(*bufferId);
     } else {
         ALOGE("%s(): Failed to generate VideoFrame or get the buffer id.", __func__);
     }
