@@ -14,6 +14,7 @@
 #include <string>
 
 #include <C2AllocatorGralloc.h>
+#include <cutils/properties.h>
 #include <C2PlatformSupport.h>
 #include <android/hardware/graphics/common/1.0/types.h>
 #include <inttypes.h>
@@ -22,6 +23,7 @@
 #include <utils/Log.h>
 #include <utils/Trace.h>
 
+#include <v4l2_codec2/common/GpuConverter.h>
 #include <v4l2_codec2/common/VideoTypes.h>  // for HalPixelFormat
 
 using android::hardware::graphics::common::V1_0::BufferUsage;
@@ -111,6 +113,8 @@ std::unique_ptr<FormatConverter> FormatConverter::create(VideoPixelFormat outFor
     return converter;
 }
 
+FormatConverter::~FormatConverter() = default;
+
 c2_status_t FormatConverter::initialize(VideoPixelFormat outFormat, const ui::Size& visibleSize,
                                         uint32_t inputCount, const ui::Size& codedSize) {
     ALOGV("initialize(out_format=%s, visible_size=%dx%d, input_count=%u, coded_size=%dx%d)",
@@ -125,6 +129,13 @@ c2_status_t FormatConverter::initialize(VideoPixelFormat outFormat, const ui::Si
             std::unique_ptr<uint8_t[]>(new uint8_t[mVisibleSize.width * mVisibleSize.height / 4]);
     mTempPlaneV =
             std::unique_ptr<uint8_t[]>(new uint8_t[mVisibleSize.width * mVisibleSize.height / 4]);
+
+    // Convert RGB input with the GPU, unless debug.v4l2_codec2.gpu_convert is false.
+    if (mOutFormat == VideoPixelFormat::NV12 &&
+        property_get_bool("debug.v4l2_codec2.gpu_convert", true)) {
+        mGpuConverter = GpuConverter::create();
+        ALOGI("RGB input converted with the %s", mGpuConverter ? "GPU" : "CPU (no GPU converter)");
+    }
 
     // Allocate graphic blocks for format conversion.
     uint32_t requested_buffer_count = std::max(1u, inputCount);
@@ -286,6 +297,10 @@ c2_status_t FormatConverter::convertBlock(uint64_t frameIndex,
                   videoPixelFormatToString(mOutFormat).c_str());
             return C2_CORRUPTED;
         }
+    } else if (inputLayout.type == C2PlanarLayout::TYPE_RGB && mGpuConverter &&
+               mOutFormat == VideoPixelFormat::NV12 &&
+               convertWithGpu(inputBlock, *outputBlock, dstY, dstStrideY, dstUV, dstStrideUV)) {
+        ALOGV("Converted with the GPU");
     } else if (inputLayout.type == C2PlanarLayout::TYPE_RGB) {
         const uint8_t* srcRGB = (idMap) ? idMap->addr() : inputView.data()[C2PlanarLayout::PLANE_R];
         const int srcStrideRGB =
@@ -328,6 +343,31 @@ c2_status_t FormatConverter::convertBlock(uint64_t frameIndex,
     *convertedBlock =
             outputBlock->share(C2Rect(mVisibleSize.width, mVisibleSize.height), C2Fence());
     return C2_OK;
+}
+
+bool FormatConverter::convertWithGpu(const C2ConstGraphicBlock& inputBlock,
+                                     const C2GraphicBlock& outputBlock, const uint8_t* dstY,
+                                     int dstStrideY, const uint8_t* dstUV, int dstStrideUV) {
+    native_handle_t* handle = UnwrapNativeCodec2GrallocHandle(outputBlock.handle());
+    if (!handle || handle->numFds < 1) {
+        if (handle) native_handle_delete(handle);
+        return false;
+    }
+    // The CPU mapping gives the plane layout: the Y plane starts the buffer.
+    GpuConverter::Nv12Layout layout = {
+            .fd = handle->data[0],
+            .yOffset = 0,
+            .yStride = static_cast<uint32_t>(dstStrideY),
+            .uvOffset = static_cast<uint32_t>(dstUV - dstY),
+            .uvStride = static_cast<uint32_t>(dstStrideUV),
+    };
+    bool ok = mGpuConverter->convert(inputBlock, layout, mVisibleSize);
+    native_handle_delete(handle);
+    if (!ok) {
+        ALOGW("GPU conversion failed, converting with the CPU from now on");
+        mGpuConverter.reset();
+    }
+    return ok;
 }
 
 c2_status_t FormatConverter::returnBlock(uint64_t frameIndex) {

@@ -18,6 +18,7 @@
 namespace android {
 
 class GraphicBuffer;
+class GpuConverter;
 
 // ImplDefinedToRGBXMap can provide the layout for RGB-backed IMPLEMENTATION_DEFINED format case,
 // which will be failed to map by C2AllocationGralloc::map(). When the instance is created, it will
@@ -44,7 +45,7 @@ private:
 
 class FormatConverter {
 public:
-    ~FormatConverter() = default;
+    ~FormatConverter();
 
     FormatConverter(const FormatConverter&) = delete;
     FormatConverter& operator=(const FormatConverter&) = delete;
@@ -95,6 +96,14 @@ private:
 
     // Allocate a set of graphic blocks with |mCodedSize| and |mOutFormat| for format conversion.
     c2_status_t allocateBuffers(uint32_t count);
+
+    // Convert RGB |inputBlock| into the NV12 |outputBlock| with the GPU; false if it failed.
+    bool convertWithGpu(const C2ConstGraphicBlock& inputBlock, const C2GraphicBlock& outputBlock,
+                        const uint8_t* dstY, int dstStrideY, const uint8_t* dstUV,
+                        int dstStrideUV);
+
+    // Converts RGB input with the GPU, if available and enabled.
+    std::unique_ptr<GpuConverter> mGpuConverter;
 
     // The array of block entries.
     std::vector<std::unique_ptr<BlockEntry>> mGraphicBlocks;
