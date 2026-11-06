@@ -111,6 +111,7 @@ void V4L2DecodeComponent::startTask(c2_status_t* status, ::base::WaitableEvent* 
         ALOGE("Failed to create V4L2Decoder for %s", VideoCodecToString(*codec));
         return;
     }
+    mCodedSizeChecked = false;
 
     // Get default color aspects on start.
     if (!mIsSecure && *codec == VideoCodec::H264) {

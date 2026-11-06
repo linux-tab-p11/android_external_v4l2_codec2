@@ -33,6 +33,9 @@ public:
 
     // Find the H.264 video's color aspects in the current SPS NAL.
     bool findCodedColorAspects(ColorAspects* colorAspects) override;
+
+    // Find the coded size of the H.264 video in the current SPS NAL.
+    bool findCodedSize(uint32_t* width, uint32_t* height) override;
 };
 
 }  // namespace android

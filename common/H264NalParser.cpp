@@ -67,6 +67,65 @@ bool skipScalingMatrix(ABitReader* br, size_t numScalingLists) {
     return true;
 }
 
+// Parse an H.264 SPS, after the NAL header, up to frame_mbs_only_flag.
+bool parseSPSUntilFrameSize(ABitReader* br, uint32_t* widthInMbsMinus1,
+                            uint32_t* heightInMapUnitsMinus1, uint32_t* frameMbsOnlyFlag) {
+    uint32_t unused;
+    uint32_t profileIDC;
+    if (!br->getBitsGraceful(8, &profileIDC)) return false;  // profile_idc
+    br->skipBits(16);                 // constraint flags + reserved bits + level_idc
+    NalParser::parseUE(br, &unused);  // seq_parameter_set_id
+
+    if (profileIDC == kProfileIDCHigh || profileIDC == kProfileIDHigh10 ||
+        profileIDC == kProfileIDHigh422 || profileIDC == kProfileIDHigh444Predictive ||
+        profileIDC == kProfileIDCAVLC444 || profileIDC == kProfileIDScalableBaseline ||
+        profileIDC == kProfileIDScalableHigh || profileIDC == kProfileIDSMultiviewHigh ||
+        profileIDC == kProfileIDStereoHigh) {
+        uint32_t chromaFormatIDC;
+        if (!NalParser::parseUE(br, &chromaFormatIDC)) return false;
+        if (chromaFormatIDC == kYUV444Idc) {  // chroma_format_idc
+            br->skipBits(1);                  // separate_colour_plane_flag
+        }
+
+        NalParser::parseUE(br, &unused);  // bit_depth_luma_minus8
+        NalParser::parseUE(br, &unused);  // bit_depth_chroma_minus8
+        br->skipBits(1);                  // lossless_qpprime_y_zero_flag
+
+        uint32_t seqScalingMatrixPresentFlag;
+        if (!br->getBitsGraceful(1, &seqScalingMatrixPresentFlag))
+            return false;  // seq_scaling_matrix_present_flag
+        if (seqScalingMatrixPresentFlag) {
+            const size_t numScalingLists = (chromaFormatIDC != kYUV444Idc) ? 8 : 12;
+            if (!skipScalingMatrix(br, numScalingLists)) return false;
+        }
+    }
+
+    NalParser::parseUE(br, &unused);  // log2_max_frame_num_minus4
+    uint32_t pictureOrderCountType;
+    if (!NalParser::parseUE(br, &pictureOrderCountType)) return false;  // pic_order_cnt_type
+    if (pictureOrderCountType == 0) {
+        NalParser::parseUE(br, &unused);  // log2_max_pic_order_cnt_lsb_minus4
+    } else if (pictureOrderCountType == 1) {
+        br->skipBits(1);  // delta_pic_order_always_zero_flag
+        int32_t unused_i;
+        NalParser::parseSE(br, &unused_i);  // offset_for_non_ref_pic
+        NalParser::parseSE(br, &unused_i);  // offset_for_top_to_bottom_field
+        uint32_t numReferenceFrames;
+        if (!NalParser::parseUE(br, &numReferenceFrames))
+            return false;  // num_ref_frames_in_pic_order_cnt_cycle
+        for (uint32_t i = 0; i < numReferenceFrames; ++i) {
+            NalParser::parseUE(br, &unused);  // offset_for_ref_frame
+        }
+    }
+
+    NalParser::parseUE(br, &unused);  // num_ref_frames
+    br->skipBits(1);                  // gaps_in_frame_num_value_allowed_flag
+    // pic_width_in_mbs_minus1, pic_height_in_map_units_minus1, frame_mbs_only_flag
+    return NalParser::parseUE(br, widthInMbsMinus1) &&
+           NalParser::parseUE(br, heightInMapUnitsMinus1) &&
+           br->getBitsGraceful(1, frameMbsOnlyFlag);
+}
+
 }  // namespace
 
 H264NalParser::H264NalParser(const uint8_t* data, size_t length) : NalParser(data, length) {}
@@ -109,59 +168,9 @@ bool H264NalParser::findCodedColorAspects(ColorAspects* colorAspects) {
     NALBitReader br(mCurrNalDataPos + 1, length() - 1);
 
     uint32_t unused;
-    uint32_t profileIDC;
-    if (!br.getBitsGraceful(8, &profileIDC)) return false;  // profile_idc
-    br.skipBits(16);        // constraint flags + reserved bits + level_idc
-    parseUE(&br, &unused);  // seq_parameter_set_id
-
-    if (profileIDC == kProfileIDCHigh || profileIDC == kProfileIDHigh10 ||
-        profileIDC == kProfileIDHigh422 || profileIDC == kProfileIDHigh444Predictive ||
-        profileIDC == kProfileIDCAVLC444 || profileIDC == kProfileIDScalableBaseline ||
-        profileIDC == kProfileIDScalableHigh || profileIDC == kProfileIDSMultiviewHigh ||
-        profileIDC == kProfileIDStereoHigh) {
-        uint32_t chromaFormatIDC;
-        if (!parseUE(&br, &chromaFormatIDC)) return false;
-        if (chromaFormatIDC == kYUV444Idc) {  // chroma_format_idc
-            br.skipBits(1);                   // separate_colour_plane_flag
-        }
-
-        parseUE(&br, &unused);  // bit_depth_luma_minus8
-        parseUE(&br, &unused);  // bit_depth_chroma_minus8
-        br.skipBits(1);         // lossless_qpprime_y_zero_flag
-
-        uint32_t seqScalingMatrixPresentFlag;
-        if (!br.getBitsGraceful(1, &seqScalingMatrixPresentFlag))
-            return false;  // seq_scaling_matrix_present_flag
-        if (seqScalingMatrixPresentFlag) {
-            const size_t numScalingLists = (chromaFormatIDC != kYUV444Idc) ? 8 : 12;
-            if (!skipScalingMatrix(&br, numScalingLists)) return false;
-        }
-    }
-
-    parseUE(&br, &unused);  // log2_max_frame_num_minus4
-    uint32_t pictureOrderCountType;
-    if (!parseUE(&br, &pictureOrderCountType)) return false;  // pic_order_cnt_type
-    if (pictureOrderCountType == 0) {
-        parseUE(&br, &unused);  // log2_max_pic_order_cnt_lsb_minus4
-    } else if (pictureOrderCountType == 1) {
-        br.skipBits(1);  // delta_pic_order_always_zero_flag
-        int32_t unused_i;
-        parseSE(&br, &unused_i);  // offset_for_non_ref_pic
-        parseSE(&br, &unused_i);  // offset_for_top_to_bottom_field
-        uint32_t numReferenceFrames;
-        if (!parseUE(&br, &numReferenceFrames))
-            return false;  // num_ref_frames_in_pic_order_cnt_cycle
-        for (uint32_t i = 0; i < numReferenceFrames; ++i) {
-            parseUE(&br, &unused);  // offset_for_ref_frame
-        }
-    }
-
-    parseUE(&br, &unused);  // num_ref_frames
-    br.skipBits(1);         // gaps_in_frame_num_value_allowed_flag
-    parseUE(&br, &unused);  // pic_width_in_mbs_minus1
-    parseUE(&br, &unused);  // pic_height_in_map_units_minus1
-    uint32_t frameMbsOnlyFlag;
-    if (!br.getBitsGraceful(1, &frameMbsOnlyFlag)) return false;  // frame_mbs_only_flag
+    uint32_t widthInMbsMinus1, heightInMapUnitsMinus1, frameMbsOnlyFlag;
+    if (!parseSPSUntilFrameSize(&br, &widthInMbsMinus1, &heightInMapUnitsMinus1, &frameMbsOnlyFlag))
+        return false;
     if (!frameMbsOnlyFlag) {
         br.skipBits(1);  // mb_adaptive_frame_field_flag
     }
@@ -222,6 +231,23 @@ bool H264NalParser::findCodedColorAspects(ColorAspects* colorAspects) {
     }
 
     return false;  // The NAL unit doesn't contain color aspects info.
+}
+
+bool H264NalParser::findCodedSize(uint32_t* width, uint32_t* height) {
+    ALOG_ASSERT(type() == kSPSType);
+
+    // Skip first byte containing type.
+    NALBitReader br(mCurrNalDataPos + 1, length() - 1);
+
+    uint32_t widthInMbsMinus1, heightInMapUnitsMinus1, frameMbsOnlyFlag;
+    if (!parseSPSUntilFrameSize(&br, &widthInMbsMinus1, &heightInMapUnitsMinus1, &frameMbsOnlyFlag))
+        return false;
+
+    // Coded size, in whole macroblocks: a map unit is a pair of field macroblocks when the
+    // stream can have fields.
+    *width = (widthInMbsMinus1 + 1) * 16;
+    *height = (heightInMapUnitsMinus1 + 1) * (frameMbsOnlyFlag ? 1 : 2) * 16;
+    return true;
 }
 
 }  // namespace android

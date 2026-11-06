@@ -8,6 +8,7 @@
 #include <v4l2_codec2/components/DecodeInterface.h>
 
 #include <C2PlatformSupport.h>
+#include <cutils/properties.h>
 #include <SimpleC2Interface.h>
 #include <android/hardware/graphics/common/1.0/types.h>
 #include <log/log.h>
@@ -134,6 +135,10 @@ DecodeInterface::DecodeInterface(const std::string& name,
 
     // In case of no supported profile or uninitialized device maxSize is set to default
     if (maxSize == ui::Size(1, 1)) maxSize = ui::Size(4096, 4096);
+    mMaxWidth = maxSize.width;
+    mMaxHeight = maxSize.height;
+    mMaxMacroblocks = std::max(
+            property_get_int32("ro.vendor.v4l2_codec2.decode_max_macroblocks", 0), 0);
 
     if (profiles.empty()) {
         ALOGW("No supported profiles for H264 codec");
@@ -476,6 +481,12 @@ uint32_t DecodeInterface::getOutputDelay(VideoCodec codec) {
         // https://aomediacodec.github.io/av1-spec/#symbols-and-abbreviated-terms
         return 8;
     }
+}
+
+bool DecodeInterface::isCodedSizeSupported(uint32_t width, uint32_t height) const {
+    if (width > mMaxWidth || height > mMaxHeight) return false;
+    const uint64_t macroblocks = static_cast<uint64_t>((width + 15) / 16) * ((height + 15) / 16);
+    return mMaxMacroblocks == 0 || macroblocks <= mMaxMacroblocks;
 }
 
 }  // namespace android

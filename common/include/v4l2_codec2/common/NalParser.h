@@ -49,6 +49,9 @@ public:
     // Find the video's color aspects in the current SPS NAL.
     virtual bool findCodedColorAspects(ColorAspects* colorAspects) = 0;
 
+    // Find the coded size of the video, in pixels, in the current SPS NAL.
+    virtual bool findCodedSize(uint32_t* width, uint32_t* height) = 0;
+
     // Read unsigned int encoded with exponential-golomb.
     static bool parseUE(ABitReader* br, uint32_t* val);
 

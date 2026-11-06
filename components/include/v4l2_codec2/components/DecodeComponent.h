@@ -68,6 +68,9 @@ protected:
     void processCSDWork(const int32_t bitstreamId, const C2Work* work);
     void processWork(const int32_t bitstreamId, const C2Work* work);
     void processWorkBuffer(const int32_t bitstreamId, const C2ConstLinearBlock& linearBlock);
+    // Check the coded size in the SPS of |linearBlock|, if any, and report an error if the
+    // decoder cannot decode it. Returns false after an error.
+    bool checkCodedSize(const C2ConstLinearBlock& linearBlock);
 
     // Get the buffer pool.
     std::unique_ptr<VideoFramePool> getVideoFramePool(const ui::Size& size,
@@ -114,6 +117,9 @@ protected:
 
     // Set to true when decoding the protected playback.
     bool mIsSecure = false;
+    // Set once the coded size of the stream has been checked, from a SPS in the CSD or in the
+    // first input buffers.
+    bool mCodedSizeChecked = false;
     // The component state.
     std::atomic<ComponentState> mComponentState{ComponentState::STOPPED};
     // Whether we are currently draining the component. This is set when the component is processing

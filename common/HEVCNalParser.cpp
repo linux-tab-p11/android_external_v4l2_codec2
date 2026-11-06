@@ -188,6 +188,25 @@ bool skipStRefPicSet(ABitReader* br, uint32_t stRpsIdx, uint32_t numShortTermRef
     return true;
 }
 
+// Parse an HEVC SPS, after the NAL header, up to the picture size, and return the number of
+// sub-layers.
+bool parseSPSUntilPictureSize(ABitReader* br, uint32_t* spsMaxSublayersMinus1, uint32_t* width,
+                              uint32_t* height) {
+    br->skipBits(4);  // sps_video_parameter_set_id
+    if (!br->getBitsGraceful(3, spsMaxSublayersMinus1)) return false;
+    br->skipBits(1);  // sps_temporal_id_nesting_flag
+
+    if (!skipProfileTierLevel(br, *spsMaxSublayersMinus1)) return false;
+
+    uint32_t unused;
+    NalParser::parseUE(br, &unused);  // sps_seq_parameter_set_id
+    uint32_t chromaFormatIdc;
+    if (!NalParser::parseUE(br, &chromaFormatIdc)) return false;
+    if (chromaFormatIdc == 3) br->skipBits(1);  // separate_colour_plane_flag
+    // pic_width_in_luma_samples, pic_height_in_luma_samples
+    return NalParser::parseUE(br, width) && NalParser::parseUE(br, height);
+}
+
 }  // namespace
 
 HEVCNalParser::HEVCNalParser(const uint8_t* data, size_t length) : NalParser(data, length) {}
@@ -229,20 +248,10 @@ bool HEVCNalParser::findCodedColorAspects(ColorAspects* colorAspects) {
     if (length() <= 2) return false;
     NALBitReader br(mCurrNalDataPos + 2, length() - 2);
 
-    br.skipBits(4);  // sps_video_parameter_set_id
-    uint32_t spsMaxSublayersMinus1;
-    if (!br.getBitsGraceful(3, &spsMaxSublayersMinus1)) return false;
-    br.skipBits(1);  // sps_temporal_id_nesting_flag
-
-    if (!skipProfileTierLevel(&br, spsMaxSublayersMinus1)) return false;
+    uint32_t spsMaxSublayersMinus1, width, height;
+    if (!parseSPSUntilPictureSize(&br, &spsMaxSublayersMinus1, &width, &height)) return false;
 
     uint32_t unused;
-    parseUE(&br, &unused);  // sps_seq_parameter_set_id
-    uint32_t chromaFormatIdc;
-    if (!parseUE(&br, &chromaFormatIdc)) return false;
-    if (chromaFormatIdc == 3) br.skipBits(1);  // separate_colour_plane_flag
-    parseUE(&br, &unused);                     // pic_width_in_luma_samples
-    parseUE(&br, &unused);                     // pic_height_in_luma_samples
 
     uint32_t conformanceWindowFlag;
     if (!br.getBitsGraceful(1, &conformanceWindowFlag)) return false;
@@ -361,6 +370,17 @@ bool HEVCNalParser::findCodedColorAspects(ColorAspects* colorAspects) {
     }
 
     return false;  // The NAL unit doesn't contain color aspects info.
+}
+
+bool HEVCNalParser::findCodedSize(uint32_t* width, uint32_t* height) {
+    ALOG_ASSERT(type() == kSPSType);
+
+    // Skip first 2 bytes for the NALU header.
+    if (length() <= 2) return false;
+    NALBitReader br(mCurrNalDataPos + 2, length() - 2);
+
+    uint32_t spsMaxSublayersMinus1;
+    return parseSPSUntilPictureSize(&br, &spsMaxSublayersMinus1, width, height);
 }
 
 }  // namespace android

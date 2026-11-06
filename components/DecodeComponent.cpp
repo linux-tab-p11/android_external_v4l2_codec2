@@ -90,6 +90,22 @@ bool parseCodedColorAspects(const C2ConstLinearBlock& input, std::optional<Video
     return true;
 }
 
+// Find the coded size in the SPS of an H.264 or HEVC bitstream.
+bool parseCodedSize(const C2ConstLinearBlock& input, std::optional<VideoCodec> codec,
+                    uint32_t* width, uint32_t* height) {
+    C2ReadView view = input.map().get();
+    std::unique_ptr<NalParser> parser;
+    if (codec == VideoCodec::H264) {
+        parser = std::make_unique<H264NalParser>(view.data(), view.capacity());
+    } else if (codec == VideoCodec::HEVC) {
+        parser = std::make_unique<HEVCNalParser>(view.data(), view.capacity());
+    } else {
+        return false;
+    }
+
+    return parser->locateSPS() && parser->findCodedSize(width, height);
+}
+
 bool isWorkDone(const C2Work& work) {
     const int32_t bitstreamId = frameIndexToBitstreamId(work.input.ordinal.frameIndex);
 
@@ -431,6 +447,8 @@ void DecodeComponent::processCSDWork(const int32_t bitstreamId, const C2Work* wo
         return;
     } else if ((!mIsSecure && mIntfImpl->getVideoCodec() == VideoCodec::H264) ||
                mIntfImpl->getVideoCodec() == VideoCodec::HEVC) {
+        if (!checkCodedSize(linearBlock)) return;
+
         // Try to parse color aspects from bitstream for CSD work of non-secure H264 codec or HEVC
         // codec (HEVC will only be CENCv3 which is parseable for secure).
         C2StreamColorAspectsInfo::input codedAspects = {0u};
@@ -457,7 +475,29 @@ void DecodeComponent::processWork(const int32_t bitstreamId, const C2Work* work)
     C2ConstLinearBlock linearBlock = work->input.buffers.front()->data().linearBlocks().front();
     ALOG_ASSERT(linearBlock.size() > 0u, "Input buffer of work(%d) is empty.", bitstreamId);
 
+    // Without CSD, the first SPS comes with the frames.
+    if (!mCodedSizeChecked && ((!mIsSecure && mIntfImpl->getVideoCodec() == VideoCodec::H264) ||
+                               mIntfImpl->getVideoCodec() == VideoCodec::HEVC)) {
+        if (!checkCodedSize(linearBlock)) return;
+    }
+
     processWorkBuffer(bitstreamId, linearBlock);
+}
+
+bool DecodeComponent::checkCodedSize(const C2ConstLinearBlock& linearBlock) {
+    uint32_t width, height;
+    if (!parseCodedSize(linearBlock, mIntfImpl->getVideoCodec(), &width, &height)) return true;
+    mCodedSizeChecked = true;
+
+    // A stream larger than the decoder can handle does not fail on its own: the decoder
+    // (Venus) keeps the input buffers and never reports a format, so the client waits forever.
+    // Fail now, so that it can fall back to a software decoder.
+    if (!mIntfImpl->isCodedSizeSupported(width, height)) {
+        ALOGE("Coded size %ux%u is not supported by the decoder", width, height);
+        reportError(C2_BAD_VALUE);
+        return false;
+    }
+    return true;
 }
 
 void DecodeComponent::processWorkBuffer(const int32_t bitstreamId,

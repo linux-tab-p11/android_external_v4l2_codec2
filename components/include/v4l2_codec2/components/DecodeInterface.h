@@ -33,6 +33,9 @@ public:
     static uint32_t getOutputDelay(VideoCodec codec);
 
     size_t getInputBufferSize() const;
+    // Whether the decoder can decode a stream of this coded size. The V4L2 device gives the
+    // largest width and height; ro.vendor.v4l2_codec2.decode_max_macroblocks can limit the area.
+    bool isCodedSizeSupported(uint32_t width, uint32_t height) const;
     c2_status_t queryColorAspects(
             std::shared_ptr<C2StreamColorAspectsInfo::output>* targetColorAspects);
 
@@ -79,6 +82,9 @@ private:
     std::shared_ptr<C2StreamProfileLevelInfo::input> mProfileLevel;
     // Decoded video size for output.
     std::shared_ptr<C2StreamPictureSizeInfo::output> mSize;
+    uint32_t mMaxWidth = 0;
+    uint32_t mMaxHeight = 0;
+    uint32_t mMaxMacroblocks = 0;
     // Maximum size of one input buffer.
     std::shared_ptr<C2StreamMaxBufferSizeInfo::input> mMaxInputSize;
     // The suggested usage of input buffer allocator ID.
