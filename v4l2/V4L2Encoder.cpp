@@ -7,7 +7,11 @@
 
 #include <v4l2_codec2/v4l2/V4L2Encoder.h>
 
+#include <errno.h>
+#include <linux/dma-buf.h>
 #include <stdint.h>
+#include <string.h>
+#include <sys/ioctl.h>
 #include <optional>
 #include <vector>
 
@@ -899,6 +903,18 @@ bool V4L2Encoder::dequeueInputBuffer() {
     return true;
 }
 
+// Takes back for the CPU a dma-buf written by a device that does not snoop the
+// CPU caches: the kernel keeps the buffer mapped for the device after VIDIOC_DQBUF
+// and does not sync it, so stale cache lines would be read as bitstream.
+static void syncOutputDmabuf(int fd) {
+    struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+    if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0) {
+        sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+        if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0) return;
+    }
+    ALOGW("Failed to sync the output dma-buf: %s", strerror(errno));
+}
+
 bool V4L2Encoder::dequeueOutputBuffer() {
     ALOGV("%s()", __func__);
     ALOG_ASSERT(mTaskRunner->RunsTasksInCurrentSequence());
@@ -940,6 +956,7 @@ bool V4L2Encoder::dequeueOutputBuffer() {
     std::unique_ptr<BitstreamBuffer> bitstreamBuffer =
             std::move(mOutputBuffers[buffer->bufferId()]);
     if (encodedDataSize > 0) {
+        syncOutputDmabuf(bitstreamBuffer->dmabuf->handle()->data[0]);
         if (!mInjectParamsBeforeIDR) {
             // No need to inject SPS or PPS before IDR frames, we can just return the buffer as-is.
             mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
