@@ -8,9 +8,7 @@
 
 #include <v4l2_codec2/v4l2/V4L2Decoder.h>
 
-#include <linux/dma-buf.h>
 #include <stdint.h>
-#include <sys/ioctl.h>
 
 #include <algorithm>
 #include <vector>
@@ -404,17 +402,6 @@ void V4L2Decoder::drain(DecodeCB drainCb) {
     }
 }
 
-// Hands a dma-buf the CPU has written over to a device that does not snoop
-// the CPU caches.
-static void syncInputDmabuf(int fd) {
-    struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
-    if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0) {
-        sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
-        if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0) return;
-    }
-    ALOGW("Failed to sync the input dma-buf: %s", strerror(errno));
-}
-
 void V4L2Decoder::pumpDecodeRequest() {
     ATRACE_CALL();
     ALOGV("%s()", __func__);
@@ -537,10 +524,6 @@ void V4L2Decoder::pumpDecodeRequest() {
         inputBuffer->setPlaneBytesUsed(0, request.buffer->offset + request.buffer->size);
         std::vector<int> fds;
         fds.push_back(std::move(request.buffer->dmabuf.handle()->data[0]));
-        // The client wrote the bitstream through a CPU mapping and does not
-        // sync it, and videobuf2 maps a dma-buf it already knows only once:
-        // write the CPU caches back before a non-coherent decoder reads it.
-        syncInputDmabuf(fds[0]);
         if (!std::move(*inputBuffer).queueDMABuf(fds)) {
             ALOGE("%s(): Failed to QBUF to input queue, bitstreamId=%d", __func__, bitstreamId);
             onError();
